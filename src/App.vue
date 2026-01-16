@@ -19,12 +19,14 @@ const error = ref(null)
 
 // Paginación
 const page = ref(0)
-const size = ref(5)
-const hasNextPage = ref(true)
+const size = ref(8)
+const totalPages = ref(0)
+const totalElements = ref(0)
 
 // Formulario
 const showModal = ref(false)
-const nuevoProducto = ref({
+const modalMode = ref('create') // 'create' | 'edit'
+const formProducto = ref({
   nombre: '',
   precio: 0
 })
@@ -39,26 +41,42 @@ const fetchProductos = async () => {
         size: size.value
       }
     })
-    productos.value = response.data
-    // Simple check for next page: if we got exactly 'size' items, there might be more
-    hasNextPage.value = response.data.length === size.value
+    // response.data now contains { content, totalPages, totalElements, etc }
+    productos.value = response.data.content
+    totalPages.value = response.data.totalPages
+    totalElements.value = response.data.totalElements
   } catch (err) {
-    error.value = "Error al cargar productos. ¿Está el backend encendido?"
+    error.value = "Error al cargar productos. ¿está el backend encendido?"
     console.error(err)
   } finally {
     loading.value = false
   }
 }
 
-const crearProducto = async () => {
+const openCreateModal = () => {
+  modalMode.value = 'create'
+  formProducto.value = { nombre: '', precio: 0 }
+  showModal.value = true
+}
+
+const openEditModal = (producto) => {
+  modalMode.value = 'edit'
+  formProducto.value = { ...producto }
+  showModal.value = true
+}
+
+const handleSubmit = async () => {
   try {
-    await axios.post(API_URL, nuevoProducto.value)
-    nuevoProducto.value = { nombre: '', precio: 0 }
+    if (modalMode.value === 'create') {
+      await axios.post(API_URL, formProducto.value)
+    } else {
+      const { idproducto, ...data } = formProducto.value
+      await axios.put(`${API_URL}/${idproducto}`, data)
+    }
     showModal.value = false
-    page.value = 0 // Reset to first page
     fetchProductos()
   } catch (err) {
-    alert("Error al crear producto: " + (err.response?.data || err.message))
+    alert("Error: " + (err.response?.data || err.message))
   }
 }
 
@@ -72,10 +90,9 @@ const eliminarProducto = async (id) => {
   }
 }
 
-const changePage = (delta) => {
-  const newPage = page.value + delta
-  if (newPage >= 0) {
-    page.value = newPage
+const goToPage = (p) => {
+  if (p >= 0 && p < totalPages.value) {
+    page.value = p
     fetchProductos()
   }
 }
@@ -84,94 +101,136 @@ onMounted(fetchProductos)
 </script>
 
 <template>
-  <div class="container">
+  <div class="container fade-in">
     <header class="header">
       <div>
-        <h1 class="title-vibrant">Gestión de Productos</h1>
-        <p class="subtitle text-muted">Explora y gestiona tu inventario con Quarkus + Vue</p>
+        <h1 class="title-vibrant">Inventario Pro</h1>
+        <p class="subtitle text-muted">Gestión avanzada de productos con Quarkus & Kafka</p>
       </div>
-      <button @click="showModal = true" class="btn-add">
+      <button @click="openCreateModal" class="btn-primary">
         <Plus :size="20" />
         Nuevo Producto
       </button>
     </header>
 
-    <main>
-      <div v-if="error" class="error-msg glass">
-        {{ error }}
-        <button @click="fetchProductos" class="btn-refresh">
-          <RefreshCw :size="16" /> Reintentar
-        </button>
+    <main class="content-wrapper glass">
+      <div v-if="error" class="alert-error">
+        <span>{{ error }}</span>
+        <button @click="fetchProductos" class="btn-icon"><RefreshCw :size="16" /></button>
       </div>
 
-      <div v-if="loading" class="loader">
-        <RefreshCw :size="48" class="spin" />
-        <p>Cargando productos...</p>
+      <!-- Data Grid -->
+      <div class="grid-container">
+        <div class="grid-header">
+          <div class="col">ID</div>
+          <div class="col">Nombre</div>
+          <div class="col">Precio</div>
+          <div class="col actions">Acciones</div>
+        </div>
+
+        <div v-if="loading" class="grid-loader">
+          <RefreshCw :size="32" class="spin" />
+          <span>Sincronizando...</span>
+        </div>
+
+        <template v-else>
+          <div v-for="p in productos" :key="p.idproducto" class="grid-row">
+            <div class="col text-muted">#{{ p.idproducto }}</div>
+            <div class="col font-bold">{{ p.nombre }}</div>
+            <div class="col text-primary font-mono">${{ p.precio.toFixed(2) }}</div>
+            <div class="col actions">
+              <button @click="openEditModal(p)" class="btn-icon hover-edit" title="Editar">
+                <RefreshCw :size="18" />
+              </button>
+              <button @click="eliminarProducto(p.idproducto)" class="btn-icon hover-delete" title="Eliminar">
+                <Trash2 :size="18" />
+              </button>
+            </div>
+          </div>
+          <div v-if="productos.length === 0" class="empty-state">
+            No hay productos disponibles.
+          </div>
+        </template>
       </div>
 
-      <div v-else class="products-grid">
-        <div v-for="p in productos" :key="p.idproducto" class="product-card glass">
-          <div class="card-header">
-            <Package class="icon-primary" :size="24" />
-            <button @click="eliminarProducto(p.idproducto)" class="btn-delete">
-              <Trash2 :size="18" />
+      <!-- Advanced Pagination -->
+      <footer class="pagination-bar">
+        <div class="pagination-info">
+          Mostrando {{ productos.length }} de {{ totalElements }} registros
+        </div>
+        
+        <div class="pagination-controls">
+          <button @click="goToPage(0)" :disabled="page === 0" class="btn-page">
+            <ChevronLeft :size="16" /><ChevronLeft :size="16" style="margin-left: -10px" />
+          </button>
+          
+          <button @click="goToPage(page - 1)" :disabled="page === 0" class="btn-page">
+            <ChevronLeft :size="16" />
+          </button>
+
+          <!-- Numeric Pages -->
+          <div class="page-numbers">
+            <button 
+              v-for="p in totalPages" 
+              :key="p" 
+              @click="goToPage(p - 1)"
+              :class="['btn-page', { active: page === p - 1 }]"
+              v-show="Math.abs(p - 1 - page) < 3"
+            >
+              {{ p }}
             </button>
           </div>
-          <h3 class="product-name">{{ p.nombre }}</h3>
-          <div class="product-price">
-            <DollarSign :size="16" />
-            <span>{{ p.precio.toFixed(2) }}</span>
-          </div>
-        </div>
-      </div>
 
-      <!-- Pagination Controls -->
-      <div class="pagination-footer" v-if="!loading && productos.length > 0">
-        <button 
-          @click="changePage(-1)" 
-          :disabled="page === 0"
-          class="btn-pagination"
-        >
-          <ChevronLeft :size="20" />
-        </button>
-        <span class="page-indicator">Página {{ page + 1 }}</span>
-        <button 
-          @click="changePage(1)" 
-          :disabled="!hasNextPage"
-          class="btn-pagination"
-        >
-          <ChevronRight :size="20" />
-        </button>
-      </div>
+          <button @click="goToPage(page + 1)" :disabled="page >= totalPages - 1" class="btn-page">
+            <ChevronRight :size="16" />
+          </button>
+
+          <button @click="goToPage(totalPages - 1)" :disabled="page >= totalPages - 1" class="btn-page">
+            <ChevronRight :size="16" /><ChevronRight :size="16" style="margin-left: -10px" />
+          </button>
+        </div>
+      </footer>
     </main>
 
     <!-- Modal Form -->
     <div v-if="showModal" class="modal-overlay" @click.self="showModal = false">
-      <div class="modal-content glass">
-        <h2>Crear Nuevo Producto</h2>
-        <form @submit.prevent="crearProducto">
-          <div class="form-group">
-            <label>Nombre</label>
-            <input 
-              v-model="nuevoProducto.nombre" 
-              class="input-field" 
-              required 
-              placeholder="Ej: Monitor Gamer"
-            />
+      <div class="modal-card glass scale-in">
+        <div class="modal-header">
+          <h2>{{ modalMode === 'create' ? 'Crear Producto' : 'Editar Producto' }}</h2>
+          <button @click="showModal = false" class="btn-close">&times;</button>
+        </div>
+        
+        <form @submit.prevent="handleSubmit">
+          <div class="form-body">
+            <div class="form-group">
+              <label>Nombre del Producto</label>
+              <input 
+                v-model="formProducto.nombre" 
+                class="input-dark" 
+                required 
+                placeholder="Ej: Teclado Mecánico"
+              />
+            </div>
+            <div class="form-group">
+              <label>Precio (USD)</label>
+              <div class="input-with-icon">
+                <DollarSign :size="16" class="icon" />
+                <input 
+                  v-model.number="formProducto.precio" 
+                  type="number" 
+                  step="0.01" 
+                  class="input-dark pl-icon" 
+                  required
+                />
+              </div>
+            </div>
           </div>
-          <div class="form-group">
-            <label>Precio</label>
-            <input 
-              v-model.number="nuevoProducto.precio" 
-              type="number" 
-              step="0.01" 
-              class="input-field" 
-              required
-            />
-          </div>
-          <div class="modal-actions">
-            <button type="button" @click="showModal = false" class="btn-cancel">Cancelar</button>
-            <button type="submit" class="btn-submit">Guardar Producto</button>
+          
+          <div class="modal-footer">
+            <button type="button" @click="showModal = false" class="btn-outline">Cancelar</button>
+            <button type="submit" class="btn-primary">
+              {{ modalMode === 'create' ? 'Guardar' : 'Actualizar' }}
+            </button>
           </div>
         </form>
       </div>
@@ -180,169 +239,211 @@ onMounted(fetchProductos)
 </template>
 
 <style scoped>
+.container {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 2rem;
+}
+
 .header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 3rem;
+  margin-bottom: 2rem;
 }
 
 .subtitle {
-  margin-top: -0.5rem;
+  margin-top: 0.2rem;
+  font-size: 0.95rem;
 }
 
-.btn-add {
+.grid-container {
+  overflow: hidden;
+}
+
+.grid-header {
+  display: grid;
+  grid-template-columns: 80px 1fr 120px 120px;
+  padding: 1rem 1.5rem;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--border-color);
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 0.8rem;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.grid-row {
+  display: grid;
+  grid-template-columns: 80px 1fr 120px 120px;
+  padding: 1.2rem 1.5rem;
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  transition: background 0.2s ease;
+}
+
+.grid-row:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.col.actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+/* Icons & Buttons */
+.btn-primary {
+  background: var(--primary);
+  color: white;
+  padding: 0.7rem 1.2rem;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.8rem 1.5rem;
+  font-weight: 600;
 }
 
-.products-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 1.5rem;
-}
-
-.product-card {
-  padding: 1.5rem;
-  transition: transform 0.3s ease, border-color 0.3s ease;
-}
-
-.product-card:hover {
-  transform: translateY(-5px);
-  border-color: var(--primary);
-}
-
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 1rem;
-}
-
-.icon-primary {
-  color: var(--primary);
-}
-
-.product-name {
-  margin: 0 0 1rem 0;
-  font-size: 1.25rem;
-}
-
-.product-price {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: var(--primary);
-}
-
-.btn-delete {
+.btn-icon {
   background: transparent;
   color: var(--text-muted);
-  padding: 0.4rem;
-  border-radius: 0.4rem;
+  padding: 0.5rem;
+  border-radius: 0.5rem;
+  transition: all 0.2s;
 }
 
-.btn-delete:hover {
+.hover-edit:hover {
+  background: rgba(59, 130, 246, 0.1);
+  color: #3b82f6;
+}
+
+.hover-delete:hover {
   background: rgba(239, 68, 68, 0.1);
   color: #ef4444;
 }
 
-.pagination-footer {
+/* Pagination */
+.pagination-bar {
   display: flex;
-  justify-content: center;
+  justify-content: space-between;
   align-items: center;
-  gap: 2rem;
-  margin-top: 3rem;
+  padding: 1.5rem;
+  background: rgba(0, 0, 0, 0.2);
 }
 
-.page-indicator {
-  font-weight: 600;
+.pagination-controls {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
 }
 
-.btn-pagination {
-  background: var(--card-bg);
+.btn-page {
+  padding: 0.5rem 0.8rem;
+  min-width: 40px;
+  background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border-color);
-  padding: 0.5rem;
-}
-
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0,0,0,0.8);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
-.modal-content {
-  width: 100%;
-  max-width: 450px;
-  padding: 2.5rem;
-}
-
-.form-group {
-  margin-bottom: 1.5rem;
-}
-
-.form-group label {
-  display: block;
-  margin-bottom: 0.5rem;
   color: var(--text-muted);
 }
 
-.modal-actions {
+.btn-page.active {
+  background: var(--primary);
+  color: white;
+  border-color: var(--primary);
+}
+
+.btn-page:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+/* Modal */
+.modal-card {
+  background: #1a1a1a;
+  border: 1px solid var(--border-color);
+  width: 100%;
+  max-width: 450px;
+  border-radius: 1rem;
+}
+
+.modal-header {
+  padding: 1.5rem;
+  border-bottom: 1px solid var(--border-color);
   display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.form-body {
+  padding: 1.5rem;
+}
+
+.modal-footer {
+  padding: 1.2rem 1.5rem;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  justify-content: flex-end;
   gap: 1rem;
-  margin-top: 2rem;
 }
 
-.btn-cancel {
-  flex: 1;
-  background: rgba(255,255,255,0.05);
+.input-dark {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-color);
+  color: white;
+  padding: 0.8rem;
+  border-radius: 0.6rem;
 }
 
-.btn-submit {
-  flex: 2;
+.input-with-icon {
+  position: relative;
 }
 
-.loader {
+.input-with-icon .icon {
+  position: absolute;
+  left: 1rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+}
+
+.pl-icon {
+  padding-left: 2.5rem;
+}
+
+/* Loading & States */
+.grid-loader {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 5rem;
+  gap: 1rem;
+  padding: 4rem;
   color: var(--text-muted);
 }
 
 .spin {
-  animation: rotate 2s linear infinite;
-  margin-bottom: 1rem;
+  animation: spin 2s linear infinite;
 }
 
-@keyframes rotate {
+@keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
 
-.error-msg {
-  padding: 2rem;
-  text-align: center;
-  color: #ef4444;
-  margin-bottom: 2rem;
+.fade-in {
+  animation: fadeIn 0.5s ease-out;
 }
 
-.btn-refresh {
-  margin-top: 1rem;
-  background: transparent;
-  border: 1px solid #ef4444;
-  color: #ef4444;
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.scale-in {
+  animation: scaleIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes scaleIn {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
 }
 </style>
